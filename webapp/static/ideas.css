@@ -61,3 +61,10 @@ button.idea-move:hover{filter:brightness(1.1)}
 .idea-alt .alt-rest{flex:1;min-width:0;color:var(--idea-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:10px}
 .idea-alt .alt-first{box-shadow:inset 0 0 0 1px #8fb3d9}
 .idea-move.more{font-size:10px;color:var(--idea-muted);font-weight:400}
+
+/* Always-on evaluation */
+.strip-right{display:flex;align-items:center;gap:8px}
+.eval-badge{font-family:Consolas,monospace;font-size:10px;padding:3px 7px;border-radius:4px;background:var(--idea-bg);border:1px solid var(--idea-line);color:var(--idea-ink);white-space:nowrap}
+.eval-badge.white-ahead{background:#e8e7dd;color:#1b211d;border-color:#e8e7dd}
+.eval-badge.black-ahead{background:#0b0e0c;color:#e8e7dd;border-color:#3a443c}
+.eval-rail #eval-white{transition:height .5s ease}

@@ -20,6 +20,7 @@ import chess
 import chess.pgn
 import psutil
 
+from engines.core import Core
 from engines.hardware import defaults
 from .bridge import EngineBridge, ROOT
 
@@ -178,6 +179,39 @@ class Job:
                 self.result["nodes"] = int(parts.get("total_nodes", self.result["nodes"]))
 
 
+class Evaluator:
+    """A small separate Stockfish that keeps the evaluation bar current after every move."""
+
+    def __init__(self):
+        self.core = None
+        self.lock = threading.Lock()
+        self.cancel = threading.Event()
+
+    def evaluate(self, board, root_fen, seconds=0.6):
+        self.cancel.set()  # a newer position makes any older evaluation pointless
+        with self.lock:
+            self.cancel = stop = threading.Event()
+            if self.core is None or self.core.process.poll() is not None:
+                self.core = Core()
+                self.core.configure({"Threads": 1, "Hash": 16, "UCI_ShowWDL": True})
+            moves = " ".join(m.uci() for m in board.move_stack)
+            position = "position fen " + root_fen + (" moves " + moves if moves else "")
+            _, lines, _ = self.core.search(position, f"go movetime {int(seconds * 1000)}", stop)
+            line = lines[0] if lines else None
+            return {"fen": board.fen(en_passant="fen"), "stale": stop.is_set(),
+                    "cp": None if line is None or line.mate is not None else line.cp,
+                    "mate": None if line is None else line.mate,
+                    "wdl": None if line is None else line.wdl,
+                    "depth": 0 if line is None else line.depth}
+
+    def close(self):
+        self.cancel.set()
+        with self.lock:
+            if self.core:
+                self.core.close()
+                self.core = None
+
+
 class Application:
     def __init__(self):
         self.token = secrets.token_urlsafe(32)
@@ -188,6 +222,7 @@ class Application:
         self.bridge = None
         self.bridge_name = None
         self.closed = False
+        self.evaluator = Evaluator()
 
     def settings(self, data):
         if data.get("engine") not in ENGINES:
@@ -278,6 +313,7 @@ class Application:
                     self.bridge = None
 
     def close(self):
+        self.evaluator.close()
         with self.lock:
             self.closed = True
             jobs = list(self.jobs.values())
@@ -372,6 +408,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not board.is_valid():
                     raise ValueError(validity_message(board))
                 return self.send(200, position_data(board, board.root().fen(en_passant="fen")))
+            if path == "/api/eval":
+                board, root = parse_position(data, require_valid=True)
+                if board.is_game_over():
+                    return self.send(200, {"fen": board.fen(en_passant="fen"), "over": True})
+                return self.send(200, self.server.app.evaluator.evaluate(board, root))
             if path == "/api/analyze":
                 return self.send(202, self.server.app.start(data))
             if path.startswith("/api/analysis/") and path.endswith("/stop"):

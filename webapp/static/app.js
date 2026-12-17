@@ -7,7 +7,7 @@ const files = "abcdefgh";
 const state = {config:null,position:null,rootFen:"",history:[],fullHistory:[],ply:0,flipped:false,
   editing:false,freeMove:true,editUndo:[],pendingEdit:null,brush:null,selected:null,focus:"e2",engine:"SacrificeMonster",sequence:0,
   analysisGeneration:0,job:null,result:null,running:false,positionBusy:false,pollTimer:null,drag:null,
-  suppressClick:0,saved:[],savingTab:false,ideas:[],ideaHidden:false,tab:"history"};
+  suppressClick:0,saved:[],savingTab:false,evalScore:{percent:50,text:"Equal",fen:""},evalTimer:null,ideas:[],ideaHidden:false,tab:"history"};
 let toastTimer;
 
 function escapeHTML(value) {
@@ -52,7 +52,7 @@ async function loadPosition(rootFen,moves=[],keepFuture=false,keepEdits=false) {
     if(!keepFuture) {state.history=[...position.moves];state.fullHistory=position.history;}
     if(!keepEdits)state.editUndo=[];
     if(!position.valid && !state.freeMove) state.editing=true;
-    renderPosition();remember();return true;
+    renderPosition();remember();requestEval();return true;
   } catch(error) { if(sequence===state.sequence) toast(error.message,true); }
   finally {if(sequence===state.sequence) {state.positionBusy=false;updateCalculate();}}
 }
@@ -277,14 +277,14 @@ function humanNodes(nodes) {return nodes>=1e9?(nodes/1e9).toFixed(2)+" B":nodes>
 function renderResult(result) {
   hidden("result-empty",!!result);hidden("result-body",!result);
   $("result-state").classList.toggle("thinking",state.running);
-  if(!result) {$("result-state").textContent="READY";$("eval-white").style.height="50%";$("quick-best").textContent="—";$("quick-score").textContent="";$("quick-play").disabled=true;renderArrow();return;}
+  if(!result) {$("result-state").textContent="READY";showEval();$("quick-best").textContent="—";$("quick-score").textContent="";$("quick-play").disabled=true;renderArrow();return;}
   $("result-state").textContent=result.state==="completed"?"COMPLETE":result.state==="cancelled"?"STOPPED":result.state==="pending"?"STARTING":"SEARCHING";
   const first=result.pv?.[0];
   $("best-san").textContent=result.best_san || first?.san || "…";
   const move=result.best_move || first?.uci;
   $("best-coordinates").textContent=move?`${move.slice(0,2)} → ${move.slice(2,4)}${move.length>4?" = "+move[4].toUpperCase():""}`:"Looking for the idea…";
   const sign=state.position.turn==="w"?1:-1;
-  let whitePercent=50;
+  let whitePercent=null;
   if(result.mate!==null && result.mate!==undefined) {
     const whiteMate=result.mate*sign;
     $("score").textContent=`${whiteMate<0?"−":""}#${Math.abs(result.mate)}`;whitePercent=whiteMate>0?100:0;
@@ -304,7 +304,8 @@ function renderResult(result) {
     $("wdl").title=`Estimated self-play outcomes: White ${wdl[0]/10}% · Draw ${wdl[1]/10}% · Black ${wdl[2]/10}%`;
     whitePercent=(wdl[0]+wdl[1]/2)/10;
   }
-  $("eval-white").style.height=`${whitePercent}%`;
+  if(whitePercent===null)showEval();
+  else {$("eval-white").style.height=`${whitePercent}%`;$("eval-badge").textContent=evalLabel($("score").textContent,whitePercent);}
   $("play-best").disabled=state.running || !result.best_move || !state.position.legal_moves.some(m=>m.uci===result.best_move);
   $("play-best").querySelector("span").textContent=result.best_san?`Play ${result.best_san}`:"Play this move";
   $("quick-best").textContent=$("best-san").textContent;$("quick-score").textContent=$("score").textContent;$("quick-play").disabled=$("play-best").disabled;
@@ -333,7 +334,7 @@ async function calculate() {
         $("thinking-time").textContent=$("quick-time").textContent=`${result.elapsed.toFixed(1)}s`;
         $("progress-fill").style.width=`${done?100:Math.min(94,100*result.elapsed/seconds)}%`;
         renderResult(result);
-        if(done){archiveIdea(result);state.job=null;hidden("stop",true);hidden("calculate",false);hidden("search-progress",true);updateCalculate();}
+        if(done){archiveIdea(result);if(result.cp===null&&result.mate===null&&!result.wdl)showEval();state.job=null;hidden("stop",true);hidden("calculate",false);hidden("search-progress",true);updateCalculate();}
         else state.pollTimer=setTimeout(poll,220);
       } catch(error) {if(generation!==state.analysisGeneration)return;cancelAnalysis();toast(error.message,true);}
     }
@@ -469,6 +470,50 @@ function renderThemeToggle() {
   $("theme-toggle").textContent=dark?"Light":"Dark";
   $("theme-toggle").setAttribute("aria-label",`Switch to ${dark?"light":"dark"} theme`);
   document.querySelector('meta[name="theme-color"]').content=dark?"#101412":"#f5f6f1";
+}
+/* ---- Always-on evaluation bar ---- */
+function evalLabel(score,percent) {
+  const lead=percent>=50?"White":"Black",gap=Math.abs(percent-50);
+  if(score.includes("#"))return `${score} · ${lead} mates`;
+  if(gap<4)return `${score} · Equal`;
+  return `${score} · ${lead} ${gap<15?"slightly better":gap<30?"better":"winning"}`;
+}
+function showEval() {
+  $("eval-white").style.height=`${state.evalScore.percent}%`;
+  $("eval-badge").textContent=state.evalScore.text;
+  $("eval-badge").classList.toggle("black-ahead",state.evalScore.percent<46);
+  $("eval-badge").classList.toggle("white-ahead",state.evalScore.percent>54);
+}
+function setEval(percent,text,fen) {
+  state.evalScore={percent,text,fen};
+  // A finished calculation keeps the bar until the board changes.
+  if(!state.running&&!(state.result&&state.result.fen===state.position?.fen&&state.result.state!=="pending"))showEval();
+}
+function requestEval() {
+  clearTimeout(state.evalTimer);
+  const position=state.position;
+  if(!position)return;
+  if(!position.valid){setEval(50,"—",position.fen);return;}
+  if(position.game_over) {
+    const mated=position.check&&!position.legal_moves.length;
+    if(mated){const whiteWon=position.turn==="b";setEval(whiteWon?100:0,`${whiteWon?"1-0":"0-1"} · Checkmate`,position.fen);}
+    else setEval(50,"½-½ · Draw",position.fen);
+    return;
+  }
+  if(state.evalScore.fen===position.fen){showEval();return;}
+  const fen=position.fen;
+  state.evalTimer=setTimeout(async()=>{
+    if(state.running)return;
+    try {
+      const value=await api("/api/eval",{root_fen:state.rootFen,moves:state.history.slice(0,state.ply)});
+      if(value.stale||value.fen!==state.position?.fen||fen!==value.fen)return;
+      const sign=fen.split(" ")[1]==="b"?-1:1;let percent=50,score="0.00";
+      if(value.mate!==null&&value.mate!==undefined){const m=value.mate*sign;percent=m>0?100:0;score=`${m<0?"−":"+"}#${Math.abs(value.mate)}`;}
+      else if(value.cp!==null&&value.cp!==undefined){const v=value.cp*sign;percent=50+50*Math.tanh(v/400);score=(v>=0?"+":"−")+Math.abs(v/100).toFixed(2);}
+      if(value.wdl&&value.mate===null){const wdl=sign===1?value.wdl:[...value.wdl].reverse();percent=(wdl[0]+wdl[1]/2)/10;}
+      setEval(percent,evalLabel(score,percent),fen);
+    } catch { /* the bar simply keeps its last value */ }
+  },150);
 }
 function bindEvents() {
   $("board").addEventListener("click",event=>{if(performance.now()<state.suppressClick)return;const square=event.target.closest("[data-square]");if(square)onSquare(square.dataset.square);});
