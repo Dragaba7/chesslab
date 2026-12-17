@@ -1,0 +1,87 @@
+name: Android app
+
+# Every push to main builds a new Chess Lab APK and publishes it as a release.
+# The app checks the latest release on startup and offers the update.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.9.4"
+
+      - name: Download Stockfish for Android (official release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release=$(gh api repos/official-stockfish/Stockfish/releases/latest)
+          echo "Stockfish release: $(jq -r .tag_name <<<"$release")"
+          names=$(jq -r '.assets[].name' <<<"$release")
+          pick=$(grep -E 'android-armv8\.(tar|zip)$' <<<"$names" | head -1 || true)
+          [ -n "$pick" ] || pick=$(grep -E 'android.*armv8' <<<"$names" | grep -v dotprod | head -1 || true)
+          [ -n "$pick" ] || { echo "::error::No Android armv8 Stockfish in: $names"; exit 1; }
+          url=$(jq -r --arg n "$pick" '.assets[] | select(.name == $n) | .browser_download_url' <<<"$release")
+          mkdir -p "$RUNNER_TEMP/sf" && cd "$RUNNER_TEMP/sf"
+          curl -sSL "$url" -o "$pick"
+          case "$pick" in *.zip) unzip -q "$pick" ;; *.tar) tar -xf "$pick" ;; esac
+          bin=$(find . -type f -name 'stockfish*' ! -name '*.tar' ! -name '*.zip' -size +1M | head -1)
+          file "$bin"
+          file "$bin" | grep -q 'ARM aarch64' || { echo "::error::$bin is not an arm64 binary"; exit 1; }
+          echo "STOCKFISH_BIN=$RUNNER_TEMP/sf/$bin" >> "$GITHUB_ENV"
+
+      - name: Prepare app sources
+        run: bash android/prepare.sh "$STOCKFISH_BIN"
+
+      - name: Unlock signing key
+        env:
+          KEY: ${{ secrets.CHESSLAB_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::error::Add the CHESSLAB_KEY secret (Settings > Secrets and variables > Actions), then run this workflow again."
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in android/release.jks.enc \
+            -out "$RUNNER_TEMP/release.jks" -pass env:KEY
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        working-directory: android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+          KEYSTORE_PASSWORD: ${{ secrets.CHESSLAB_KEY }}
+        run: |
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/ChessLab.apk"
+          ls -la "$RUNNER_TEMP/ChessLab.apk"
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ github.run_number }}" "$RUNNER_TEMP/ChessLab.apk" \
+            --title "Chess Lab ${{ github.run_number }}" \
+            --notes "$(git log -1 --format=%s)" --latest

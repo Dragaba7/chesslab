@@ -23,8 +23,9 @@ class AnyEvent:
 
 
 class UCI:
-    def __init__(self, mode):
+    def __init__(self, mode, output=None):
         self.mode = mode
+        self.output = output
         self.name = "Engine1700" if mode == "1700" else "SacrificeMonster"
         self.output_lock = threading.Lock()
         self.core = Core()
@@ -64,7 +65,10 @@ class UCI:
 
     def emit(self, line):
         with self.output_lock:
-            print(line, flush=True)
+            if self.output:
+                self.output(line)
+            else:
+                print(line, flush=True)
 
     def sync_options(self):
         native = {k: v for k, v in self.options.items() if k in self.core.options}
@@ -216,9 +220,9 @@ class UCI:
             except OSError as exc:
                 self.emit(f"info string Log File error: {exc}")
 
-    def run(self):
+    def run(self, commands=None):
         try:
-            for raw in sys.stdin:
+            for raw in (sys.stdin if commands is None else commands):
                 command = raw.strip()
                 if not command:
                     continue
@@ -260,11 +264,13 @@ class UCI:
             self.core.close()
 
 
-def main(mode):
+def main(mode, output=None, commands=None):
+    """Run the engine over stdin/stdout, or in-process with output/commands (Android app)."""
     try:
-        UCI(mode).run()
+        UCI(mode, output).run(commands)
     except (OSError, RuntimeError) as exc:
-        print(f"info string Startup error: {exc}", flush=True)
+        message = f"info string Startup error: {exc}"
+        output(message) if output else print(message, flush=True)
         return 1
     return 0
 

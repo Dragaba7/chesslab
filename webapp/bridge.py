@@ -1,4 +1,5 @@
 """Connect the GUI to the existing UCI entry points over real stdin/stdout pipes."""
+import os
 from pathlib import Path
 import queue
 import subprocess
@@ -12,16 +13,53 @@ from engines.core import parse_info
 ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
 
 
+class InProcessEngine:
+    """Runs an engine's UCI loop in a thread. Used inside the Android app, where
+    Python cannot start another Python interpreter as a subprocess."""
+
+    def __init__(self, name, lines):
+        from engines.uci import main
+        self.commands = queue.Queue()
+        mode = "1700" if name == "Engine1700" else "monster"
+
+        def commands():
+            while (command := self.commands.get()) is not None:
+                yield command
+
+        def run():
+            try:
+                main(mode, output=lines.put, commands=commands())
+            finally:
+                lines.put(None)
+
+        self.thread = threading.Thread(target=run, daemon=True)
+        self.thread.start()
+
+    def write(self, command):
+        self.commands.put(command)
+
+    def poll(self):
+        return None if self.thread.is_alive() else 0
+
+    def close(self, timeout=5):
+        self.commands.put("quit")
+        self.commands.put(None)
+        self.thread.join(timeout)
+
+
 class EngineBridge:
     def __init__(self, name):
-        command = [str(ROOT / (name + ".exe"))] if getattr(sys, "frozen", False) else [sys.executable, "-u", str(ROOT / (name + ".py"))]
-        flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
-        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=subprocess.DEVNULL, text=True, bufsize=1,
-                                        creationflags=flags, cwd=ROOT)
         self.lines = queue.Queue()
         self.settings = {}
-        threading.Thread(target=self._read, daemon=True).start()
+        if os.environ.get("CHESSLAB_INPROCESS"):
+            self.process = InProcessEngine(name, self.lines)
+        else:
+            command = [str(ROOT / (name + ".exe"))] if getattr(sys, "frozen", False) else [sys.executable, "-u", str(ROOT / (name + ".py"))]
+            flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
+            self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                            stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                                            creationflags=flags, cwd=ROOT)
+            threading.Thread(target=self._read, daemon=True).start()
         try:
             self.send("uci")
             self.until("uciok", 20)
@@ -35,6 +73,9 @@ class EngineBridge:
         self.lines.put(None)
 
     def send(self, command):
+        if isinstance(self.process, InProcessEngine):
+            self.process.write(command)
+            return
         self.process.stdin.write(command + "\n")
         self.process.stdin.flush()
 
@@ -83,6 +124,9 @@ class EngineBridge:
                 update(text, parse_info(text))
 
     def close(self):
+        if isinstance(self.process, InProcessEngine):
+            self.process.close()
+            return
         if self.process.poll() is None:
             try:
                 self.send("quit")

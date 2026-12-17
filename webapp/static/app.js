@@ -586,6 +586,7 @@ async function initialize() {
   bindEvents();
   try {
     state.config=await api("/api/config");
+    if(state.config.embedded)hidden("close-app",true);
     for(let n=1;n<=state.config.hardware.logical;n++)$("threads").add(new Option(String(n),String(n)));
     const maxHash=Math.min(8192,Math.floor(state.config.hardware.ram_gb*1024/3));
     for(const option of [...$("hash").options])if(option.value!=="auto"&&Number(option.value)>maxHash)option.remove();

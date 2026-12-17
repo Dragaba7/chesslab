@@ -6,6 +6,7 @@ import logging
 import mimetypes
 import os
 from pathlib import Path
+import pkgutil
 import platform
 import secrets
 import sys
@@ -370,16 +371,25 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/config":
             return self.send(200, {"app": "Chess Lab", "version": "1.0", "token": self.server.app.token,
                                    "hardware": self.server.app.hardware, "start_fen": chess.STARTING_FEN,
-                                   "engines": ENGINES, "examples": EXAMPLES})
+                                   "engines": ENGINES, "examples": EXAMPLES,
+                                   "embedded": bool(os.environ.get("CHESSLAB_EMBEDDED"))})
         if path.startswith("/api/analysis/"):
             job = self.server.app.jobs.get(path.rsplit("/", 1)[1])
             return self.send(200, job.snapshot()) if job else self.send(404, {"error": "Calculation not found."})
         relative = "index.html" if path == "/" else path.lstrip("/")
         file = (STATIC / relative).resolve()
-        if not file.is_relative_to(STATIC.resolve()) or not file.is_file():
-            return self.send(404, {"error": "Not found."})
-        mime = mimetypes.guess_type(file.name)[0] or "application/octet-stream"
-        self.send(200, file.read_bytes(), mime)
+        mime = mimetypes.guess_type(relative)[0] or "application/octet-stream"
+        if file.is_relative_to(STATIC.resolve()) and file.is_file():
+            return self.send(200, file.read_bytes(), mime)
+        # Packaged apps may keep files inside the archive rather than on disk.
+        if ".." not in relative.split("/"):
+            try:
+                data = pkgutil.get_data("webapp", "static/" + relative)
+                if data is not None:
+                    return self.send(200, data, mime)
+            except OSError:
+                pass
+        self.send(404, {"error": "Not found."})
 
     def do_POST(self):
         if (not self.local_request() or not secrets.compare_digest(self.headers.get("X-ChessLab-Token", ""), self.server.app.token)):
@@ -430,6 +440,22 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             logging.exception("Request failed")
             self.send(500, {"error": "This action could not be completed. Please try again."})
+
+
+def serve_in_background(ports=(8766, 8767, 8768, 8769)):
+    """Start Chess Lab inside another program (the Android app). Returns the port.
+    A fixed port keeps the WebView's saved positions between launches."""
+    app = Application()
+    for port in ports:
+        try:
+            server = Server(("127.0.0.1", port), app)
+            break
+        except OSError:
+            continue
+    else:
+        server = Server(("127.0.0.1", 0), app)
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .1}, daemon=True).start()
+    return server.server_port
 
 
 def main():

@@ -1,4 +1,14 @@
-# Chess Lab for Android (Termux edition)
+# Chess Lab for Android
+
+## The app (recommended)
+
+Download **ChessLab.apk** from the newest release on this repository's Releases page and install it (allow your browser to install apps when Android asks). Everything runs inside the app: the board, both Python engines and Stockfish. No Termux needed.
+
+When a newer version is published, the app offers it when you open it: tap Download, then open the file to install it over the old one. Your saved positions and engine ideas are kept.
+
+Every push to `main` builds a new APK with GitHub Actions (`.github/workflows/android.yml`). The build needs the `CHESSLAB_KEY` Actions secret, which unlocks the signing key in `android/release.jks.enc`, so every version installs over the last one.
+
+## Termux edition
 
 This ZIP contains the complete board and both Python UCI engines. Native Stockfish is installed for your phone by Termux. This is not an APK: Termux runs the engines, and your browser displays the board. No PC or network server is required after installation.
 
