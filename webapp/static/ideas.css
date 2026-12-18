@@ -68,3 +68,8 @@ button.idea-move:hover{filter:brightness(1.1)}
 .eval-badge.white-ahead{background:#e8e7dd;color:#1b211d;border-color:#e8e7dd}
 .eval-badge.black-ahead{background:#0b0e0c;color:#e8e7dd;border-color:#3a443c}
 .eval-rail #eval-white{transition:height .5s ease}
+
+/* Desktop update notice */
+.update-banner{padding:10px 18px;text-align:center;font-size:12px;background:var(--idea-next-bg);color:var(--idea-ink);border-bottom:1px solid var(--idea-next)}
+.update-banner a{color:var(--idea-next);font-weight:650;text-decoration:underline}
+.update-banner .text-button{margin-left:10px;font-size:11px}

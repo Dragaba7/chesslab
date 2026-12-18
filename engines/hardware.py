@@ -15,7 +15,8 @@ def core_path():
         path = Path(override).expanduser().resolve()
     else:
         root = project_root()
-        path = root / ("core/stockfish.exe" if getattr(sys, "frozen", False) else "vendor/stockfish.exe")
+        exe = (".exe" if os.name == "nt" else "")
+        path = root / (("core/stockfish" if getattr(sys, "frozen", False) else "vendor/stockfish") + exe)
     if not path.is_file():
         raise FileNotFoundError(f"Stockfish missing at {path}. Run Install.ps1 first.")
     return path

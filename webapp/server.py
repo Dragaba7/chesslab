@@ -15,7 +15,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 import webbrowser
-from urllib.request import build_opener, ProxyHandler
+from urllib.request import build_opener, ProxyHandler, Request, urlopen
 
 import chess
 import chess.pgn
@@ -26,6 +26,8 @@ from engines.hardware import defaults
 from .bridge import EngineBridge, ROOT
 
 STATIC = Path(getattr(sys, "_MEIPASS", ROOT)) / "webapp/static"
+# Written by the GitHub build of the desktop app: {"build": run number, "repo": "owner/name"}.
+BUILD_FILE = Path(getattr(sys, "_MEIPASS", ROOT)) / "webapp/build.json"
 ENGINES = ("Engine1700", "SacrificeMonster")
 EXAMPLES = [
     {"name": "Opera game", "description": "A queen for checkmate", "fen": "4kb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16"},
@@ -326,6 +328,34 @@ class Application:
                 self.bridge = None
 
 
+_update_cache = {"time": 0, "value": {"available": False}}
+
+
+def update_info():
+    """Newest desktop release on GitHub, checked at most once an hour."""
+    try:
+        build = json.loads(BUILD_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"available": False}
+    if time.monotonic() - _update_cache["time"] < 3600 and _update_cache["time"]:
+        return _update_cache["value"]
+    value = {"available": False, "current": build["build"]}
+    try:
+        request = Request(f"https://api.github.com/repos/{build['repo']}/releases/latest",
+                          headers={"Accept": "application/vnd.github+json", "User-Agent": "ChessLab"})
+        with urlopen(request, timeout=6) as response:
+            release = json.load(response)
+        latest = int("".join(c for c in release.get("tag_name", "") if c.isdigit()) or 0)
+        url = next((a["browser_download_url"] for a in release.get("assets", [])
+                    if a["name"].endswith("Windows-x64.zip")), None)
+        value.update(available=bool(url) and latest > build["build"], latest=latest, url=url,
+                     notes=release.get("body", ""))
+    except (OSError, ValueError, KeyError):
+        pass  # offline: try again on the next start
+    _update_cache.update(time=time.monotonic(), value=value)
+    return value
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -373,6 +403,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "hardware": self.server.app.hardware, "start_fen": chess.STARTING_FEN,
                                    "engines": ENGINES, "examples": EXAMPLES,
                                    "embedded": bool(os.environ.get("CHESSLAB_EMBEDDED"))})
+        if path == "/api/update":
+            return self.send(200, update_info())
         if path.startswith("/api/analysis/"):
             job = self.server.app.jobs.get(path.rsplit("/", 1)[1])
             return self.send(200, job.snapshot()) if job else self.send(404, {"error": "Calculation not found."})

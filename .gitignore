@@ -3,3 +3,6 @@ __pycache__/
 *.pyc
 .update-token
 *.log
+dist/
+build/
+webapp/build.json

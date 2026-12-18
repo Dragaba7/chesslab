@@ -24,7 +24,9 @@ The score is always from White's perspective: `+1.00` favors White; `−1.00` fa
 
 The **piece palette is always visible**, including in Play moves and Move either side. Select a palette piece and click multiple squares to add copies, or drag a piece from the palette onto the board. Selecting a palette piece or Erase automatically enters position setup. Use **Move** to relocate pieces, **Erase** to remove them, and **Undo edit** to reverse a change. **Clear board** begins an empty setup. Set side to move and castling rights under Position details. Calculation becomes available when the position is legal. En passant and move counters can be edited in FEN; changing pieces or side clears the en passant target.
 
-For Android, use the separate `ChessLab-Android.zip` and its included README. That distribution requires Termux and one-time dependency installation; it is not an APK and has not been tested on an Android device here. The Windows ZIP runs on Windows x64 PCs and cannot execute its Windows binaries on a phone.
+For Android, install **ChessLab.apk** from the same GitHub release. It runs on its own, without Termux.
+
+When a newer version is published, a banner at the top of the page links to it. Download the new zip, close Chess Lab (Close app at the bottom of the page), and replace your ChessLab folder. Saved positions live in your browser and are kept.
 
 **Save** stores the current position and history in this browser's local storage. **Saved positions** restores it. Preferences and the current board also survive reloads. Clearing browser site data removes these records. Nothing is uploaded. All page assets, piece artwork, and native engine calculation are local.
 

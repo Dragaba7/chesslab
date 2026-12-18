@@ -587,6 +587,11 @@ async function initialize() {
   try {
     state.config=await api("/api/config");
     if(state.config.embedded)hidden("close-app",true);
+    api("/api/update").then(update=>{
+      if(!update.available)return;
+      $("update-banner").innerHTML=`Chess Lab ${update.latest} is out (you have ${update.current}). <a href="${escapeHTML(update.url)}" target="_blank" rel="noopener">Download it</a>, close this app, and replace the ChessLab folder. <button class="text-button" id="update-dismiss">Later</button>`;
+      hidden("update-banner",false);$("update-dismiss").onclick=()=>hidden("update-banner",true);
+    }).catch(()=>{});
     for(let n=1;n<=state.config.hardware.logical;n++)$("threads").add(new Option(String(n),String(n)));
     const maxHash=Math.min(8192,Math.floor(state.config.hardware.ram_gb*1024/3));
     for(const option of [...$("hash").options])if(option.value!=="auto"&&Number(option.value)>maxHash)option.remove();

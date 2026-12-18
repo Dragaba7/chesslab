@@ -54,7 +54,7 @@ class EngineBridge:
         if os.environ.get("CHESSLAB_INPROCESS"):
             self.process = InProcessEngine(name, self.lines)
         else:
-            command = [str(ROOT / (name + ".exe"))] if getattr(sys, "frozen", False) else [sys.executable, "-u", str(ROOT / (name + ".py"))]
+            command = [str(ROOT / (name + (".exe" if os.name == "nt" else "")))] if getattr(sys, "frozen", False) else [sys.executable, "-u", str(ROOT / (name + ".py"))]
             flags = subprocess.CREATE_NO_WINDOW if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
             self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                             stderr=subprocess.DEVNULL, text=True, bufsize=1,
