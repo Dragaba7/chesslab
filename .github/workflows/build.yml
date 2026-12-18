@@ -163,8 +163,9 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ github.event.head_commit.message }}
+          # Only the first line of the commit message, or a default for manual runs.
+          NOTES: ${{ github.event.head_commit.message || 'New Chess Lab build' }}
         run: |
           ls -la out
           gh release create "v${{ github.run_number }}" out/* --repo "${{ github.repository }}" \
-            --title "Chess Lab ${{ github.run_number }}" --notes "${NOTES:-Manual build}" --latest
+            --title "Chess Lab ${{ github.run_number }}" --notes "${NOTES%%$'\n'*}" --latest
