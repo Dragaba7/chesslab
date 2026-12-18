@@ -41,14 +41,19 @@ jobs:
           release=$(gh api repos/official-stockfish/Stockfish/releases/latest)
           echo "Stockfish release: $(jq -r .tag_name <<<"$release")"
           names=$(jq -r '.assets[].name' <<<"$release")
-          pick=$(grep -E 'android-armv8\.(tar|zip)$' <<<"$names" | head -1 || true)
-          [ -n "$pick" ] || pick=$(grep -E 'android.*armv8' <<<"$names" | grep -v dotprod | head -1 || true)
+          # Names change between releases (android-armv8.tar, android-arm64-universal.tar.gz, ...).
+          pick=$(grep -E 'android-(arm64|armv8)(-universal)?\.(tar|tar\.gz|zip)$' <<<"$names" | head -1 || true)
+          [ -n "$pick" ] || pick=$(grep -E 'android.*(arm64|armv8)' <<<"$names" | grep -v dotprod | head -1 || true)
           [ -n "$pick" ] || { echo "::error::No Android armv8 Stockfish in: $names"; exit 1; }
           url=$(jq -r --arg n "$pick" '.assets[] | select(.name == $n) | .browser_download_url' <<<"$release")
           mkdir -p "$RUNNER_TEMP/sf" && cd "$RUNNER_TEMP/sf"
           curl -sSL "$url" -o "$pick"
-          case "$pick" in *.zip) unzip -q "$pick" ;; *.tar) tar -xf "$pick" ;; esac
-          bin=$(find . -type f -name 'stockfish*' ! -name '*.tar' ! -name '*.zip' -size +1M | head -1)
+          case "$pick" in *.zip) unzip -q "$pick" ;; *.tar|*.tar.gz) tar -xf "$pick" ;; esac
+          find . -type f ! -name "$pick" -exec file {} + | sed 's/^/  /'
+          arm=$(find . -type f -name 'stockfish*' ! -name "$pick" -size +1M -exec file {} + | grep 'ARM aarch64' | cut -d: -f1 || true)
+          # Prefer a build that runs on every arm64 phone over dotprod/i8mm-only ones.
+          bin=$( (grep -vE 'dotprod|i8mm' <<<"$arm" || true; echo "$arm") | grep . | head -1 || true)
+          [ -n "$bin" ] || { echo "::error::No arm64 Stockfish binary inside $pick"; find . -type f | head -20; exit 1; }
           file "$bin"
           file "$bin" | grep -q 'ARM aarch64' || { echo "::error::$bin is not an arm64 binary"; exit 1; }
           echo "STOCKFISH_BIN=$RUNNER_TEMP/sf/$bin" >> "$GITHUB_ENV"
@@ -107,15 +112,15 @@ jobs:
           echo "Stockfish release: $(jq -r .tag_name <<<"$release")"
           names=$(jq -r '.assets[].name' <<<"$release")
           # Prefer the build that picks CPU features at runtime, then AVX2.
-          pick=$(grep -E '^stockfish-windows-x86-64\.(zip|tar)$' <<<"$names" | head -1 || true)
-          [ -n "$pick" ] || pick=$(grep -E 'windows-x86-64-avx2\.(zip|tar)$' <<<"$names" | head -1 || true)
+          pick=$(grep -E '^stockfish-windows-x86-64\.(zip|tar|tar\.gz)$' <<<"$names" | head -1 || true)
+          [ -n "$pick" ] || pick=$(grep -E 'windows-x86-64-avx2\.(zip|tar|tar\.gz)$' <<<"$names" | head -1 || true)
           [ -n "$pick" ] || pick=$(grep -E 'windows.*x86-64' <<<"$names" | head -1 || true)
           [ -n "$pick" ] || { echo "::error::No Windows Stockfish in: $names"; exit 1; }
           echo "Using $pick"
           url=$(jq -r --arg n "$pick" '.assets[] | select(.name == $n) | .browser_download_url' <<<"$release")
           mkdir -p "$RUNNER_TEMP/sf" && cd "$RUNNER_TEMP/sf"
           curl -sSL "$url" -o "$pick"
-          case "$pick" in *.zip) 7z x -y "$pick" >/dev/null ;; *.tar) tar -xf "$pick" ;; esac
+          case "$pick" in *.zip) 7z x -y "$pick" >/dev/null ;; *.tar|*.tar.gz) tar -xf "$pick" ;; esac
           bin=$(find . -type f -iname 'stockfish*.exe' -size +1M | head -1)
           [ -n "$bin" ] || { echo "::error::No stockfish .exe inside $pick"; exit 1; }
           echo "STOCKFISH_EXE=$RUNNER_TEMP/sf/$bin" >> "$GITHUB_ENV"
